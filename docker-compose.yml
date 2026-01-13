@@ -1,0 +1,176 @@
+networks:
+  redpanda_network:
+    driver: bridge
+
+volumes:
+  postgres_data:
+  redpanda_data:
+  delta_data:
+
+
+services:
+  # PostgreSQL source
+  postgres:
+    image: debezium/postgres:16
+    container_name: postgres
+    ports:
+      - 5432:5432
+    environment:
+      POSTGRES_USER: user
+      POSTGRES_PASSWORD: pwd
+      POSTGRES_DB: sportdb
+    networks:
+      - redpanda_network
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: "pg_isready -U user -d sportdb"
+      interval: 2s
+      timeout: 20s
+      retries: 10
+
+  # Redpanda broker Kafka
+  redpanda:
+    image: docker.redpanda.com/redpandadata/redpanda:v23.2.11
+    container_name: redpanda
+    command:
+      - redpanda start
+      - --mode dev-container
+      - --smp 1
+      - --kafka-addr internal://0.0.0.0:9092,external://0.0.0.0:19092
+      - --advertise-kafka-addr internal://redpanda:9092,external://localhost:19092
+      - --pandaproxy-addr internal://0.0.0.0:8082,external://0.0.0.0:18082
+      - --advertise-pandaproxy-addr internal://redpanda:8082,external://localhost:18082
+      - --schema-registry-addr internal://0.0.0.0:8081,external://0.0.0.0:18081
+      - --rpc-addr redpanda:33145
+      - --advertise-rpc-addr redpanda:33145
+    ports:
+      - 19092:19092
+      - 18081:18081
+      - 18082:18082
+    volumes:
+      - redpanda_data:/var/lib/redpanda/data
+    networks:
+      - redpanda_network
+    healthcheck:
+      test: ["CMD-SHELL", "rpk cluster health | grep -E 'Healthy:.+true' || exit 1"]
+      interval: 15s
+      timeout: 3s
+      retries: 5
+      start_period: 5s
+
+  # Redpanda Console
+  console:
+    container_name: redpanda-console
+    image: docker.redpanda.com/redpandadata/console:v2.3.5
+    networks:
+      - redpanda_network
+    entrypoint: /bin/sh
+    command: -c 'echo "$$CONSOLE_CONFIG_FILE" > /tmp/config.yml; /app/console'
+    environment:
+      CONFIG_FILEPATH: /tmp/config.yml
+      CONSOLE_CONFIG_FILE: |
+        kafka:
+          brokers: ["redpanda:9092"]
+          schemaRegistry:
+            enabled: true
+            urls: ["http://redpanda:8081"]
+        redpanda:
+          adminApi:
+            enabled: true
+            urls: ["http://redpanda:9644"]
+    ports:
+      - 8080:8080
+    depends_on:
+      - redpanda
+
+  # Debezium pour CDC PostgreSQL -> Redpanda
+  debezium:
+    image: debezium/connect:2.4
+    container_name: debezium
+    environment:
+      BOOTSTRAP_SERVERS: redpanda:9092
+      GROUP_ID: 1
+      CONFIG_STORAGE_TOPIC: connect_configs
+      OFFSET_STORAGE_TOPIC: connect_offsets
+    depends_on: 
+      - postgres
+      - redpanda
+    ports:
+      - 8083:8083
+    networks:
+      - redpanda_network
+
+  # Conteneur Python pour la simulation
+  simulation:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: simulation
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - redpanda_network
+
+  # Jupyter Notebook PySpark à la place du conteneur Spark
+  jupyter-notebook:
+    container_name: jupyter-notebook-container
+    image: jupyter/pyspark-notebook:latest
+    environment:
+      - SPARK_MASTER=spark://spark:7077  # Si tu as un Spark standalone, sinon peut rester local[*]
+      - SPARK_LOCAL_IP=127.0.0.1
+      - PYSPARK_SUBMIT_ARGS=--packages io.delta:delta-spark_2.12:3.2.0,org.apache.spark:spark-sql-kafka-0-10_2.12:3.5.1 pyspark-shell
+    ports:
+      - "8888:8888"
+      - "8000:8000"
+    volumes:
+      - "./scripts/work:/home/jovyan/work"      # tes notebooks
+      - "./scripts/sparkdata:/sparkdata"       # stockage des données Delta
+      - delta_data:/data/delta                  # Delta Lake volume partagé
+    depends_on:
+      - redpanda
+      - debezium
+    networks:
+      - redpanda_network
+      
+  prometheus:
+    image: prom/prometheus:latest
+    container_name: prometheus
+    volumes:
+      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml
+    ports:
+      - "9090:9090"
+    networks:
+      - redpanda_network
+    depends_on:
+      - redpanda
+
+  grafana:
+    image: grafana/grafana:latest
+    container_name: grafana
+    ports:
+      - "3000:3000"
+    networks:
+      - redpanda_network
+    depends_on:
+      - prometheus
+
+  postgres_exporter:
+    image: wrouesnel/postgres_exporter
+    environment:
+      DATA_SOURCE_NAME: "postgresql://user:pwd@postgres:5432/sportdb?sslmode=disable"
+    ports:
+      - 9187:9187
+    networks:
+      - redpanda_network
+    depends_on:
+      - postgres
+
+
+
+
+
+
+
+

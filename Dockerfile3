@@ -1,0 +1,14 @@
+FROM python:3.11-slim
+
+WORKDIR /app
+
+# Installer dépendances
+COPY requirementsss.txt .
+RUN pip install --no-cache-dir -r requirementsss.txt
+
+# Copier tests et Excel
+COPY test_unitaire.py .
+COPY RH_Sportiveee.xlsx .
+
+# Commande par défaut pour lancer pytest
+CMD ["pytest", "-v", "test_unitaire.py"]

@@ -1,0 +1,15 @@
+# Utiliser une image Python légère
+FROM python:3.11-slim
+
+# Dossier de travail dans le conteneur
+WORKDIR /app
+
+# Copier les fichiers requirements et installer les dépendances
+COPY requirementss.txt .
+RUN pip install --no-cache-dir -r requirementss.txt
+
+# Copier le script Python
+COPY slack_consumerr.py .
+
+# Commande exécutée au démarrage du conteneur
+CMD ["python", "slack_consumerr.py"]

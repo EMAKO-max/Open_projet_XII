@@ -1,0 +1,5 @@
+pandas
+pytest
+openpyxl
+psycopg2-binary
+sqlalchemy
